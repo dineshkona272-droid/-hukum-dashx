@@ -1,72 +1,863 @@
-let me=null, currentBot=null;
-async function api(url,opts={}) {
- const r=await fetch('/api'+url,{credentials:'same-origin',...opts,headers:{...(opts.body instanceof FormData?{}:{'Content-Type':'application/json'}),...(opts.headers||{})}});
- const data=await r.json().catch(()=>({}));
- if(!r.ok) throw new Error(data.error||'Request failed'); return data;
+
+"use strict";
+
+/* =====================================
+   HUKUM DASHBOARD - BIG DADDY SYSTEM
+   FRONTEND APPLICATION
+===================================== */
+
+const $ = id => document.getElementById(id);
+
+let currentUser = null;
+let selectedBot = null;
+let botList = [];
+let resolvedAudioUrl = null;
+
+async function api(url, options = {}) {
+  const response = await fetch(url, {
+    credentials: "same-origin",
+    ...options,
+    headers: {
+      ...(options.body instanceof FormData
+        ? {}
+        : { "Content-Type": "application/json" }),
+      ...options.headers
+    }
+  });
+
+  let data;
+
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+
+  if (!response.ok) {
+    throw new Error(data.error || `Request failed (${response.status})`);
+  }
+
+  return data;
 }
-function msg(id,s){document.getElementById(id).textContent=s}
-function openModal(id){document.getElementById(id).classList.add('show')}
-function closeModal(id){document.getElementById(id).classList.remove('show')}
-async function login(){
- const userEl=document.getElementById('username');
- const passEl=document.getElementById('password');
- const button=document.querySelector('#login button');
- try {
-  msg('loginMsg','Signing in...');
-  if(button) button.disabled=true;
-  me=await api('/login',{method:'POST',body:JSON.stringify({username:userEl.value.trim(),password:passEl.value})});
-  await boot();
- } catch(e) {
-  msg('loginMsg',e.message || 'Login failed. Check Render logs and environment variables.');
- } finally {
-  if(button) button.disabled=false;
- }
+
+function post(url, data = {}) {
+  return api(url, {
+    method: "POST",
+    body: JSON.stringify(data)
+  });
 }
-async function logout(){await api('/logout',{method:'POST'});location.reload()}
-async function boot(){document.getElementById('login').hidden=true;document.getElementById('app').hidden=false;document.querySelector('[data-tab="accounts"]').hidden=me.role!=='admin';await loadBots();if(me.role==='admin')await loadAccounts()}
-async function init(){try{me=await api('/me');await boot()}catch{}}
-function showTab(tab){document.querySelectorAll('.view').forEach(x=>x.hidden=x.id!==tab);document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab))}
-async function loadBots(){const bots=await api('/bots');botList.innerHTML=bots.map(b=>`<article class="card"><h3>${esc(b.name)}</h3><p>${b.username?'Owner: '+esc(b.username)+' · ':''}Bot ID #${b.id}</p><span class="pill">${b.online?'ONLINE':'SAVED'}</span><div class="actions"><button onclick="connectBot(${b.id})">CONNECT</button><button class="ghost" onclick="openBot(${b.id},'${esc(b.name)}')">CONTROL</button><button class="danger" onclick="deleteBot(${b.id})">DELETE</button></div></article>`).join('')||'<p class="muted">No bots added yet.</p>'}
-async function addBot(){try{await api('/bots',{method:'POST',body:JSON.stringify({name:botName.value,token:botToken.value})});botToken.value='';closeModal('botModal');await loadBots()}catch(e){msg('botMsg',e.message)}}
-async function connectBot(id){try{const x=await api(`/bots/${id}/connect`,{method:'POST',body:'{}'});alert('Connected: '+x.tag);await loadBots()}catch(e){alert(e.message)}}
-async function deleteBot(id){if(!confirm('Delete this saved bot?'))return;try{await api(`/bots/${id}`,{method:'DELETE'});await loadBots()}catch(e){alert(e.message)}}
-async function openBot(id,name){currentBot=id;botTitle.textContent=name;botDetail.hidden=false;document.getElementById('detailMsg').textContent='';try{await api(`/bots/${id}/connect`,{method:'POST',body:'{}'});const gs=await api(`/bots/${id}/guilds`);guildSelect.innerHTML=gs.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join('');await loadChannels()}catch(e){msg('detailMsg',e.message)}}
-async function loadChannels(){
- if(!currentBot||!guildSelect.value)return;
- channelSelect.innerHTML='<option value="">Loading voice channels...</option>';
- announcementChannelSelect.innerHTML='<option value="">Loading text channels...</option>';
- try{
-  const [voiceChannels,textChannels]=await Promise.all([
-   api(`/bots/${currentBot}/guilds/${guildSelect.value}/channels`),
-   api(`/bots/${currentBot}/guilds/${guildSelect.value}/text-channels`)
-  ]);
-  channelSelect.innerHTML='<option value="">Select a voice channel</option>'+voiceChannels.map(c=>`<option value="${c.id}">🔊 ${esc(c.name)}</option>`).join('');
-  announcementChannelSelect.innerHTML='<option value="">Select a text channel</option>'+textChannels.map(c=>`<option value="${c.id}"># ${esc(c.name)}</option>`).join('');
-  if(!textChannels.length) announcementChannelSelect.innerHTML='<option value="">No accessible text channels</option>';
- }catch(e){
-  channelSelect.innerHTML='<option value="">Could not load voice channels</option>';
-  announcementChannelSelect.innerHTML='<option value="">Could not load text channels</option>';
-  msg('detailMsg',e.message);
- }
+
+function showMessage(id, message, success = false) {
+  const el = $(id);
+  if (!el) return;
+
+  el.textContent = message;
+  el.className = success ? "msg success" : "msg error";
 }
-function closeDetail(){botDetail.hidden=true;currentBot=null}
-async function voiceAction(action){try{await api(`/bots/${currentBot}/voice/${action}`,{method:'POST',body:JSON.stringify({guildId:guildSelect.value,channelId:channelSelect.value})});msg('detailMsg',action==='join'?'Joined voice channel.':'Left voice channel.')}catch(e){msg('detailMsg',e.message)}}
-async function uploadMusic(){const f=audioFile.files[0];if(!f)return msg('detailMsg','Choose an audio file first.');const fd=new FormData();fd.append('audio',f);fd.append('guildId',guildSelect.value);fd.append('volume',volume.value);try{await api(`/bots/${currentBot}/music/upload`,{method:'POST',body:fd});msg('detailMsg','Playback started.')}catch(e){msg('detailMsg',e.message)}}
-async function sendAnnouncement(){
- const channelId=announcementChannelSelect.value;
- if(!currentBot)return msg('detailMsg','Select a bot first.');
- if(!guildSelect.value)return msg('detailMsg','Select a server first.');
- if(!channelId)return msg('detailMsg','Select a text channel first.');
- if(!announcement.value.trim())return msg('detailMsg','Enter an announcement message.');
- try{
-  await api(`/bots/${currentBot}/announcement`,{method:'POST',body:JSON.stringify({guildId:guildSelect.value,channelId,message:announcement.value.trim()})});
-  msg('detailMsg','Announcement sent to the selected text channel.');
- }catch(e){msg('detailMsg',e.message)}
+
+function clearMessage(id) {
+  if ($(id)) $(id).textContent = "";
 }
-async function loadAccounts(){const a=await api('/accounts');accountList.innerHTML=a.map(x=>`<article class="card"><h3>${esc(x.username)} <span class="pill">${x.role}</span></h3><p>${x.bot_count}/${x.bot_limit} bots · Announcement: ${x.announcement_enabled?'Allowed':'Off'} · ${x.held?'HELD':'ACTIVE'}</p><div class="actions"><button class="ghost" onclick="accountAction(${x.id},'${x.held?'unhold':'hold'}')">${x.held?'UNHOLD':'HOLD'}</button><button class="ghost" onclick="changeLimit(${x.id},${x.bot_limit})">BOT LIMIT</button><button class="ghost" onclick="toggleAnn(${x.id},${!x.announcement_enabled})">ANNOUNCEMENT</button><button class="danger" onclick="accountAction(${x.id},'delete')">DELETE</button></div></article>`).join('')}
-async function createAccount(){try{await api('/accounts',{method:'POST',body:JSON.stringify({username:newUsername.value,password:newPassword.value,role:newRole.value,botLimit:newLimit.value,announcementEnabled:newAnn.checked})});closeModal('accountModal');await loadAccounts()}catch(e){msg('accountMsg',e.message)}}
-async function accountAction(id,action){if(action==='delete'&&!confirm('Permanently delete account and its saved bots?'))return;try{await api(`/accounts/${id}`,{method:'PATCH',body:JSON.stringify({action})});await loadAccounts()}catch(e){alert(e.message)}}
-async function changeLimit(id,old){const n=prompt('New bot limit (0–100)',old);if(n===null)return;try{await api(`/accounts/${id}`,{method:'PATCH',body:JSON.stringify({action:'limit',botLimit:n})});await loadAccounts()}catch(e){alert(e.message)}}
-async function toggleAnn(id,enabled){try{await api(`/accounts/${id}`,{method:'PATCH',body:JSON.stringify({action:'announcement',enabled})});await loadAccounts()}catch(e){alert(e.message)}}
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-init();
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#039;"
+  })[char]);
+}
+
+/* =====================================
+   AUTHENTICATION
+===================================== */
+
+async function login() {
+  const username = $("username").value.trim();
+  const password = $("password").value;
+
+  if (!username || !password) {
+    return showMessage("loginMsg", "Enter username and password.");
+  }
+
+  try {
+    await post("/api/login", { username, password });
+
+    $("password").value = "";
+
+    await initializeDashboard();
+
+  } catch (error) {
+    showMessage("loginMsg", error.message);
+  }
+}
+
+async function logout() {
+  try {
+    await post("/api/logout");
+  } finally {
+    currentUser = null;
+    selectedBot = null;
+
+    $("app").hidden = true;
+    $("login").hidden = false;
+    $("botDetail").hidden = true;
+  }
+}
+
+async function initializeDashboard() {
+  try {
+    currentUser = await api("/api/me");
+
+    $("login").hidden = true;
+    $("app").hidden = false;
+
+    await loadBots();
+
+    if (currentUser.role === "admin") {
+      await loadAccounts();
+      document.querySelector('[data-tab="accounts"]').hidden = false;
+    } else {
+      document.querySelector('[data-tab="accounts"]').hidden = true;
+    }
+
+  } catch {
+    $("login").hidden = false;
+    $("app").hidden = true;
+  }
+}
+
+/* =====================================
+   NAVIGATION
+===================================== */
+
+function showTab(name) {
+  document.querySelectorAll(".view").forEach(view => {
+    view.hidden = view.id !== name;
+  });
+
+  document.querySelectorAll(".tab").forEach(button => {
+    button.classList.toggle(
+      "active",
+      button.dataset.tab === name
+    );
+  });
+
+  $("botDetail").hidden = true;
+}
+
+function openModal(id) {
+  $(id).style.display = "flex";
+}
+
+function closeModal(id) {
+  $(id).style.display = "none";
+}
+
+function openBotDetail(bot) {
+  selectedBot = bot;
+
+  $("botTitle").textContent = bot.name;
+  $("selectedBotStatus").textContent =
+    bot.online ? "Connected" : "Disconnected";
+
+  $("botDetail").hidden = false;
+
+  document.querySelectorAll(".view").forEach(v => {
+    v.hidden = true;
+  });
+
+  loadGuilds();
+}
+
+function closeDetail() {
+  $("botDetail").hidden = true;
+  $("bots").hidden = false;
+  selectedBot = null;
+}
+
+/* =====================================
+   BOT MANAGER
+===================================== */
+
+async function loadBots() {
+  try {
+    botList = await api("/api/bots");
+
+    const container = $("botList");
+    container.innerHTML = "";
+
+    if (!botList.length) {
+      container.innerHTML =
+        '<p class="muted">No bots registered.</p>';
+      return;
+    }
+
+    botList.forEach(bot => {
+      const card = document.createElement("div");
+      card.className = "panel bot-card";
+
+      const title = document.createElement("h3");
+      title.textContent = bot.name;
+
+      const status = document.createElement("p");
+      status.className = "muted";
+      status.textContent = bot.online ? "ONLINE" : "OFFLINE";
+
+      const open = document.createElement("button");
+      open.textContent = "OPEN CONTROL";
+      open.onclick = () => openBotDetail(bot);
+
+      const remove = document.createElement("button");
+      remove.textContent = "DELETE BOT";
+      remove.className = "danger";
+      remove.onclick = () => deleteBot(bot.id);
+
+      card.append(title, status, open, remove);
+
+      if (currentUser.role === "admin" && bot.username) {
+        const owner = document.createElement("p");
+        owner.className = "muted";
+        owner.textContent = "Owner: " + bot.username;
+        card.append(owner);
+      }
+
+      container.append(card);
+    });
+
+  } catch (error) {
+    console.error("Bot loading:", error);
+  }
+}
+
+async function addBot() {
+  const name = $("botName").value.trim();
+  const token = $("botToken").value.trim();
+
+  if (!name || !token) {
+    return showMessage("botMsg", "Enter bot name and token.");
+  }
+
+  try {
+    await post("/api/bots", { name, token });
+
+    $("botName").value = "";
+    $("botToken").value = "";
+
+    closeModal("botModal");
+
+    await loadBots();
+
+    showMessage("botMsg", "Bot saved successfully.", true);
+
+  } catch (error) {
+    showMessage("botMsg", error.message);
+  }
+}
+
+async function deleteBot(id) {
+  if (!confirm("Delete this registered bot?")) return;
+
+  try {
+    await api(`/api/bots/${id}`, {
+      method: "DELETE"
+    });
+
+    if (selectedBot?.id === id) {
+      closeDetail();
+    }
+
+    await loadBots();
+
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function connectSelectedBot() {
+  if (!selectedBot) return;
+
+  try {
+    const result = await post(
+      `/api/bots/${selectedBot.id}/connect`
+    );
+
+    $("selectedBotStatus").textContent =
+      "Connected: " + result.tag;
+
+    await loadBots();
+
+  } catch (error) {
+    showMessage("selectedBotStatus", error.message);
+  }
+}
+
+async function disconnectSelectedBot() {
+  if (!selectedBot) return;
+
+  try {
+    await post(
+      `/api/bots/${selectedBot.id}/disconnect`
+    );
+
+    $("selectedBotStatus").textContent = "Disconnected";
+
+    $("voiceStatus").textContent = "Disconnected";
+
+    await loadBots();
+
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+/* =====================================
+   SERVER MANAGER
+===================================== */
+
+async function loadGuilds() {
+  if (!selectedBot) return;
+
+  try {
+    const guilds = await api(
+      `/api/bots/${selectedBot.id}/guilds`
+    );
+
+    populateSelect(
+      "guildSelect",
+      guilds,
+      "Select Server"
+    );
+
+    populateSelect(
+      "announcementGuild",
+      guilds,
+      "Select Server"
+    );
+
+    clearSelect("channelSelect", "Select Voice Channel");
+    clearSelect("announcementChannel", "Select Text Channel");
+
+  } catch (error) {
+    showMessage("voiceStatus", error.message);
+  }
+}
+
+function populateSelect(id, items, placeholder) {
+  const select = $(id);
+
+  select.innerHTML = "";
+
+  const option = document.createElement("option");
+  option.value = "";
+  option.textContent = placeholder;
+
+  select.append(option);
+
+  items.forEach(item => {
+    const opt = document.createElement("option");
+    opt.value = item.id;
+    opt.textContent = item.name;
+
+    select.append(opt);
+  });
+}
+
+function clearSelect(id, placeholder) {
+  const select = $(id);
+  select.innerHTML = "";
+
+  const option = document.createElement("option");
+  option.value = "";
+  option.textContent = placeholder;
+
+  select.append(option);
+}
+
+/* =====================================
+   VOICE CHANNELS
+===================================== */
+
+async function loadChannels() {
+  if (!selectedBot) return;
+
+  const guildId = $("guildSelect").value;
+
+  clearSelect("channelSelect", "Select Voice Channel");
+
+  if (!guildId) return;
+
+  try {
+    const channels = await api(
+      `/api/bots/${selectedBot.id}/guilds/${guildId}/voice-channels`
+    );
+
+    populateSelect(
+      "channelSelect",
+      channels,
+      "Select Voice Channel"
+    );
+
+  } catch (error) {
+    showMessage("voiceStatus", error.message);
+  }
+}
+
+async function voiceAction(action) {
+  if (!selectedBot) {
+    return showMessage("voiceStatus", "Select a bot first.");
+  }
+
+  const guildId = $("guildSelect").value;
+  const channelId = $("channelSelect").value;
+
+  if (!guildId) {
+    return showMessage("voiceStatus", "Select a server.");
+  }
+
+  if (action === "join" && !channelId) {
+    return showMessage("voiceStatus", "Select a voice channel.");
+  }
+
+  try {
+    const result = await post(
+      `/api/bots/${selectedBot.id}/voice/${action}`,
+      {
+        guildId,
+        channelId
+      }
+    );
+
+    showMessage(
+      "voiceStatus",
+      action === "join"
+        ? "Connected to " + result.channel
+        : "Disconnected from voice channel.",
+      true
+    );
+
+  } catch (error) {
+    showMessage("voiceStatus", error.message);
+  }
+}
+
+/* =====================================
+   ANNOUNCEMENT TEXT CHANNELS
+===================================== */
+
+async function loadAnnouncementChannels() {
+  if (!selectedBot) return;
+
+  const guildId = $("announcementGuild").value;
+
+  clearSelect(
+    "announcementChannel",
+    "Select Text Channel"
+  );
+
+  if (!guildId) return;
+
+  try {
+    const channels = await api(
+      `/api/bots/${selectedBot.id}/guilds/${guildId}/text-channels`
+    );
+
+    populateSelect(
+      "announcementChannel",
+      channels,
+      "Select Text Channel"
+    );
+
+  } catch (error) {
+    showMessage("announcementMsg", error.message);
+  }
+}
+
+async function sendAnnouncement() {
+  if (!selectedBot) {
+    return showMessage("announcementMsg", "Select a bot.");
+  }
+
+  const guildId = $("announcementGuild").value;
+  const channelId = $("announcementChannel").value;
+  const message = $("announcement").value.trim();
+
+  if (!guildId || !channelId || !message) {
+    return showMessage(
+      "announcementMsg",
+      "Select server, text channel and message."
+    );
+  }
+
+  try {
+    const result = await post(
+      `/api/bots/${selectedBot.id}/announcement`,
+      {
+        guildId,
+        channelId,
+        message
+      }
+    );
+
+    showMessage(
+      "announcementMsg",
+      "Announcement sent successfully. ID: " + result.messageId,
+      true
+    );
+
+  } catch (error) {
+    showMessage("announcementMsg", error.message);
+  }
+}
+
+/* =====================================
+   MUSIC SEARCH
+===================================== */
+
+async function searchMusic() {
+  if (!selectedBot) {
+    return showMessage("musicMsg", "Select a bot first.");
+  }
+
+  const query = $("musicSearch").value.trim();
+
+  if (!query) {
+    return showMessage("musicMsg", "Enter a song name.");
+  }
+
+  try {
+    const result = await api(
+      `/api/bots/${selectedBot.id}/music/search?q=${encodeURIComponent(query)}`
+    );
+
+    const container = $("searchResults");
+    container.innerHTML = "";
+
+    if (!result.results?.length) {
+      container.textContent = "No results found.";
+      return;
+    }
+
+    result.results.forEach(song => {
+      const card = document.createElement("div");
+      card.className = "panel";
+
+      const title = document.createElement("p");
+      title.textContent = song.title || "Unknown song";
+
+      const play = document.createElement("button");
+      play.textContent = "SELECT AUDIO";
+      play.onclick = () => {
+        $("youtubeUrl").value = song.url || "";
+        showMessage(
+          "musicMsg",
+          "Selected. Resolve using the configured provider.",
+          true
+        );
+      };
+
+      card.append(title, play);
+      container.append(card);
+    });
+
+  } catch (error) {
+    showMessage("musicMsg", error.message);
+  }
+}
+
+/* =====================================
+   YOUTUBE / AUDIO URL
+===================================== */
+
+async function resolveMusicUrl() {
+  if (!selectedBot) {
+    return showMessage("musicMsg", "Select a bot first.");
+  }
+
+  const url = $("youtubeUrl").value.trim();
+
+  if (!url) {
+    return showMessage("musicMsg", "Enter an audio URL.");
+  }
+
+  try {
+    const result = await post(
+      `/api/bots/${selectedBot.id}/music/url`,
+      { url }
+    );
+
+    resolvedAudioUrl = result.resolvedUrl;
+
+    showMessage(
+      "musicMsg",
+      "Audio resolved. Playback endpoint must be configured before playing.",
+      true
+    );
+
+  } catch (error) {
+    resolvedAudioUrl = null;
+    showMessage("musicMsg", error.message);
+  }
+}
+
+/* =====================================
+   AUDIO UPLOAD
+===================================== */
+
+async function uploadMusic() {
+  if (!selectedBot) {
+    return showMessage("musicMsg", "Select a bot first.");
+  }
+
+  const file = $("audioFile").files[0];
+
+  const guildId = $("guildSelect").value;
+
+  if (!guildId) {
+    return showMessage("musicMsg", "Select a server.");
+  }
+
+  if (!file) {
+    return showMessage("musicMsg", "Choose an audio file.");
+  }
+
+  if (file.size > 20 * 1024 * 1024) {
+    return showMessage("musicMsg", "Maximum file size is 20 MB.");
+  }
+
+  const extension = file.name.split(".").pop().toLowerCase();
+
+  if (!["mp3", "wav", "ogg"].includes(extension)) {
+    return showMessage("musicMsg", "Unsupported audio format.");
+  }
+
+  const form = new FormData();
+
+  form.append("audio", file);
+  form.append("guildId", guildId);
+  form.append("volume", $("volume").value);
+
+  try {
+    const result = await api(
+      `/api/bots/${selectedBot.id}/music/upload`,
+      {
+        method: "POST",
+        body: form
+      }
+    );
+
+    showMessage("musicMsg", result.status, true);
+
+    $("nowPlaying").textContent = file.name;
+    $("playbackStatus").textContent = result.status;
+
+  } catch (error) {
+    showMessage("musicMsg", error.message);
+    $("playbackStatus").textContent = "ERROR";
+  }
+}
+
+/* =====================================
+   MUSIC CONTROLS
+===================================== */
+
+async function musicAction(action) {
+  if (!selectedBot) {
+    return showMessage("musicMsg", "Select a bot first.");
+  }
+
+  const guildId = $("guildSelect").value;
+
+  if (!guildId) {
+    return showMessage("musicMsg", "Select a server.");
+  }
+
+  try {
+    await post(
+      `/api/bots/${selectedBot.id}/music/${action}`,
+      { guildId }
+    );
+
+    showMessage(
+      "musicMsg",
+      action.toUpperCase() + " successful.",
+      true
+    );
+
+    if (action === "stop") {
+      $("nowPlaying").textContent = "Nothing playing";
+      $("playbackStatus").textContent = "IDLE";
+    }
+
+  } catch (error) {
+    showMessage("musicMsg", error.message);
+  }
+}
+
+async function refreshMusicStatus() {
+  if (!selectedBot || !$("guildSelect").value) return;
+
+  try {
+    const result = await api(
+      `/api/bots/${selectedBot.id}/music/status?guildId=${encodeURIComponent($("guildSelect").value)}`
+    );
+
+    $("playbackStatus").textContent = result.status;
+
+  } catch {}
+}
+
+/* =====================================
+   ACCOUNT MANAGER
+===================================== */
+
+async function loadAccounts() {
+  if (currentUser?.role !== "admin") return;
+
+  try {
+    const accounts = await api("/api/accounts");
+
+    const container = $("accountList");
+    container.innerHTML = "";
+
+    accounts.forEach(account => {
+      const card = document.createElement("div");
+      card.className = "panel";
+
+      const heading = document.createElement("h3");
+      heading.textContent = account.username;
+
+      const info = document.createElement("p");
+      info.textContent =
+        `Role: ${account.role} | Bots: ${account.bot_count}/${account.bot_limit}`;
+
+      const status = document.createElement("p");
+      status.textContent = account.held ? "HELD" : "ACTIVE";
+
+      card.append(heading, info, status);
+
+      if (account.id !== currentUser.id) {
+        const hold = document.createElement("button");
+
+        hold.textContent = account.held ? "UNHOLD" : "HOLD";
+
+        hold.onclick = async () => {
+          await accountAction(
+            account.id,
+            account.held ? "unhold" : "hold"
+          );
+        };
+
+        const announcement = document.createElement("button");
+
+        announcement.textContent =
+          account.announcement_enabled
+            ? "DISABLE ANNOUNCEMENTS"
+            : "ENABLE ANNOUNCEMENTS";
+
+        announcement.onclick = async () => {
+          await accountAction(
+            account.id,
+            "announcement",
+            {
+              enabled: !account.announcement_enabled
+            }
+          );
+        };
+
+        const remove = document.createElement("button");
+        remove.textContent = "DELETE ACCOUNT";
+        remove.className = "danger";
+
+        remove.onclick = async () => {
+          if (confirm("Delete this account and its registered bots?")) {
+            await accountAction(account.id, "delete");
+          }
+        };
+
+        card.append(hold, announcement, remove);
+      }
+
+      container.append(card);
+    });
+
+  } catch (error) {
+    console.error("Account loading:", error);
+  }
+}
+
+async function accountAction(id, action, extra = {}) {
+  try {
+    await api(`/api/accounts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        action,
+        ...extra
+      })
+    });
+
+    await loadAccounts();
+
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function createAccount() {
+  if (currentUser?.role !== "admin") return;
+
+  const username = $("newUsername").value.trim();
+  const password = $("newPassword").value;
+  const role = $("newRole").value;
+  const botLimit = Number($("newLimit").value);
+  const announcementEnabled = $("newAnn").checked;
+
+  if (
+    !username ||
+    password.length < 10 ||
+    !Number.isInteger(botLimit) ||
+    botLimit < 0 ||
+    botLimit > 100
+  ) {
+    return showMessage(
+      "accountMsg",
+      "Check username, password and bot limit."
+    );
+  }
+
+  try {
+    await post("/api/accounts", {
+      username,
+      password,
+      role,
+      botLimit,
+      announcementEnabled
+    });
+
+    $("newUsername").value = "";
+    $("newPassword").value = "";
+
+    closeModal("accountModal");
+
+    await loadAccounts();
+
+  } catch (error) {
+    showMessage("accountMsg", error.message);
+  }
+}
+
+/* =====================================
+   STARTUP
+===================================== */
+
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    await initializeDashboard();
+  } catch {
+    $("login").hidden = false;
+    $("app").hidden = true;
+  }
+});
+
+setInterval(refreshMusicStatus, 5000);
